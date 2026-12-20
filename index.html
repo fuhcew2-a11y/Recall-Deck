@@ -27,7 +27,7 @@ button{font:inherit;font-weight:600;border-radius:10px;border:1px solid var(--bo
 .again{color:var(--red)}.easy{background:var(--gold);color:#fff;border-color:var(--gold)}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1;padding:10px;min-height:44px;font-size:.85rem}
 textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);border-radius:10px;padding:10px}
-.hidden{display:none}ul{margin:6px 0;padding-left:18px}
+.hidden{display:none}.options{display:grid;gap:8px;margin-top:12px}.options button{text-align:left}.opt-correct{border-color:var(--green);background:#e6f0ea}.opt-wrong{border-color:var(--red);background:#f7e8e8}ul{margin:6px 0;padding-left:18px}
 </style></head><body>
 <header><h1>Recall Deck</h1><div class="sub">Study &amp; Recall · Offline</div></header>
 <main>
@@ -44,7 +44,7 @@ textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);
 
 <section class="card" id="studyCard">
 <div class="meta" id="cardMeta">No cards due. Import a pack below.</div>
-<div id="front"></div><div id="back" class="hidden"></div>
+<div id="front"></div><div id="options" class="options"></div><div id="back" class="hidden"></div>
 <p><button class="primary" id="showBtn" onclick="showAnswer()">Show Answer</button></p>
 <div class="grades hidden" id="gradeRow">
 <button class="again" onclick="grade('again')">Again<br><small>10 min</small></button>
@@ -67,7 +67,8 @@ textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);
 <section class="card"><h3>Backup</h3>
 <div class="row"><button onclick="exportJSON()">Backup JSON</button>
 <button onclick="shareJSON()">Share Backup</button>
-<button onclick="copyStatus()">Copy Status for Agents</button></div>
+<button onclick="copyStatus()">Copy Status for Agents</button>
+<button onclick="copyReview()">Copy Review for #3</button></div>
 <div class="row">
 <button onclick="document.getElementById('restoreFile').click()">Restore JSON</button></div>
 <input type="file" id="restoreFile" accept=".json,application/json" class="hidden" onchange="importRestore(event)"/>
@@ -77,7 +78,7 @@ textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);
 const KEY='recall_deck_v1_state';
 let state={packs:[],cards:[],reviews:[]};
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.cards))state=s;}catch(e){}
-let current=null,sessionGraded=0,mvdMode=false,sessionOverride=false,openPackId=null;
+let current=null,sessionGraded=0,sessionReview=[],lastChoice=null,mvdMode=false,sessionOverride=false,openPackId=null;
 state.settings=Object.assign({sessionCap:12,schedule:{1:['Economics'],2:['Spanish','Yorùbá'],3:['Economics'],4:['Spanish','Yorùbá'],5:[],6:[],0:[]}},state.settings||{});
 function persist(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){alert('Storage full or unavailable — export a Backup JSON now.');}}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8);}
@@ -150,6 +151,7 @@ function render(){
   const back=document.getElementById('back');back.textContent=current?current.back:'';back.classList.add('hidden');
   document.getElementById('showBtn').classList.toggle('hidden',!current);
   document.getElementById('gradeRow').classList.add('hidden');
+  renderOptions();
   const subjects=todaySubjects();
   document.getElementById('todayLine').textContent=isWeakRepeatDay()&&!mvdMode?
     'Today: weak repeats only (Fri–Sun)':('Today: '+(subjects.length?subjects.join(' + '):'weak repeats'));
@@ -160,6 +162,38 @@ function render(){
   document.getElementById('packInfo').textContent=state.packs.length?('Packs: '+state.packs.map(p=>p.title).join(' · ')):'';
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function cardOptions(card){
+  if(card.options&&card.options.length>=2){
+    const opts=card.options.slice(0,4);
+    if(!opts.includes(card.back))opts[opts.length-1]=card.back;
+    return shuffle(opts);
+  }
+  const pool=state.cards.filter(c=>c.packId===card.packId&&c.id!==card.id&&c.back!==card.back)
+    .map(c=>c.back);
+  const distractors=shuffle([...new Set(pool)]).slice(0,3);
+  if(distractors.length<1)return null;
+  return shuffle([card.back,...distractors]);
+}
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function chooseOption(btn,choice){
+  if(!current||lastChoice)return;
+  const correct=choice===current.back;
+  lastChoice={choice,correct};
+  [...document.getElementById('options').children].forEach(b=>{
+    b.disabled=true;
+    if(b.textContent===current.back)b.classList.add('opt-correct');
+    else if(b===btn)b.classList.add('opt-wrong');
+  });
+  showAnswer();
+}
+function renderOptions(){
+  const box=document.getElementById('options');box.innerHTML='';lastChoice=null;
+  if(!current)return;
+  const opts=cardOptions(current);
+  if(!opts)return;
+  opts.forEach(o=>{const b=document.createElement('button');b.textContent=o;
+    b.onclick=()=>chooseOption(b,o);box.appendChild(b);});
+}
 function showAnswer(){document.getElementById('back').classList.remove('hidden');document.getElementById('showBtn').classList.add('hidden');document.getElementById('gradeRow').classList.remove('hidden');}
 function grade(g){
   if(!current)return;const now=Date.now(),day=86400000;
@@ -167,14 +201,19 @@ function grade(g){
   else if(g==='good'){current.interval=current.interval?Math.round(current.interval*current.ease):1;current.due=now+current.interval*day;}
   else{current.interval=current.interval?Math.round(current.interval*current.ease*1.3):3;current.ease=Math.min(2.8,current.ease+0.05);current.due=now+current.interval*day;}
   current.reps++;current.lastGrade=g;
-  state.reviews.push({cardId:current.id,grade:g,at:new Date(now).toISOString()});sessionGraded++;
+  state.reviews.push({cardId:current.id,grade:g,at:new Date(now).toISOString(),
+    choice:lastChoice?lastChoice.choice:null,correct:lastChoice?lastChoice.correct:null});
+  const pk=packOf(current);
+  sessionReview.push({pack:pk?pk.title:'',cardId:current.cardId,front:current.front,
+    choice:lastChoice?lastChoice.choice:'(show-answer)',correct:lastChoice?lastChoice.correct:null,grade:g});
+  sessionGraded++;
   persist();render();
 }
 function normalizePack(raw){
   if(Array.isArray(raw))raw={cards:raw};
   if(!raw||!Array.isArray(raw.cards))return null;
   let cards=raw.cards.filter(c=>c&&typeof c.front==='string'&&typeof c.back==='string')
-    .map((c,i)=>({cardId:c.id||('q'+(i+1)),front:c.front,back:c.back,tags:Array.isArray(c.tags)?c.tags:[]}));
+    .map((c,i)=>({cardId:c.id||('q'+(i+1)),front:c.front,back:c.back,tags:Array.isArray(c.tags)?c.tags:[],options:Array.isArray(c.options)?c.options.filter(o=>typeof o==='string'):null}));
   const scenario=(raw.scenario&&typeof raw.scenario==='object')?raw.scenario:
     (typeof raw.scenario==='string'?{front:raw.scenario,back:'',domain:''}:null);
   if(scenario&&scenario.front&&scenario.back&&!cards.some(c=>c.cardId==='scenario'))
@@ -194,8 +233,8 @@ function addPack(norm){
   state.cards=state.cards.filter(c=>c.packId!==norm.pack.id);
   state.packs=state.packs.filter(p=>p.id!==norm.pack.id);state.packs.push(norm.pack);
   norm.cards.forEach(c=>{const prev=byId[c.cardId]||byFront[c.front];
-    state.cards.push(prev?Object.assign(prev,{cardId:c.cardId,front:c.front,back:c.back,tags:c.tags}):
-      {id:uid(),cardId:c.cardId,packId:norm.pack.id,front:c.front,back:c.back,tags:c.tags,due:Date.now(),interval:0,ease:2.5,reps:0,lapses:0,lastGrade:null});});
+    state.cards.push(prev?Object.assign(prev,{cardId:c.cardId,front:c.front,back:c.back,tags:c.tags,options:c.options}):
+      {id:uid(),cardId:c.cardId,packId:norm.pack.id,front:c.front,back:c.back,tags:c.tags,options:c.options,due:Date.now(),interval:0,ease:2.5,reps:0,lapses:0,lastGrade:null});});
   persist();render();alert('Imported '+norm.cards.length+' cards: '+norm.pack.title);
 }
 function importPackFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;
@@ -232,6 +271,17 @@ function copyStatus(){const weak=weakCards();
   if(repeats.length)lines.push('Next weak repeat: '+repeats.sort()[0]);
   const text=lines.join('\n');
   if(navigator.clipboard)navigator.clipboard.writeText(text).then(()=>alert('Status copied — paste it to your agents.'));else alert(text);}
+function copyReview(){
+  const lines=['Recall Deck Review for #3 — '+new Date().toISOString().slice(0,10)];
+  if(!sessionReview.length)lines.push('No cards graded this session yet.');
+  sessionReview.forEach(r=>lines.push('- ['+r.pack+' '+r.cardId+'] '+
+    (r.correct===null?'self-graded':r.correct?'correct':'WRONG')+
+    ' · grade '+r.grade+' · chose: '+r.choice+' · Q: '+r.front));
+  const scored=sessionReview.filter(r=>r.correct!==null);
+  if(scored.length)lines.push('Score: '+scored.filter(r=>r.correct).length+'/'+scored.length+' correct');
+  const text=lines.join('\n');
+  if(navigator.clipboard)navigator.clipboard.writeText(text).then(()=>alert('Review copied — paste it to Employee #3.'));else alert(text);
+}
 function importRestore(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;
   f.text().then(t=>{let raw;try{raw=JSON.parse(t);}catch(e){alert('Invalid file — nothing changed.');return;}
     const s=raw&&raw.state?raw.state:raw;
