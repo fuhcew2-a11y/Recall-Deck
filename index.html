@@ -27,7 +27,7 @@ button{font:inherit;font-weight:600;border-radius:10px;border:1px solid var(--bo
 .again{color:var(--red)}.easy{background:var(--gold);color:#fff;border-color:var(--gold)}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1;padding:10px;min-height:44px;font-size:.85rem}
 textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);border-radius:10px;padding:10px}
-.hidden{display:none}.options{display:grid;gap:8px;margin-top:12px}.options button{text-align:left}.opt-correct{border-color:var(--green);background:#e6f0ea}.opt-wrong{border-color:var(--red);background:#f7e8e8}ul{margin:6px 0;padding-left:18px}
+.hidden{display:none}.options.hidden{display:none}.options{display:grid;gap:8px;margin-top:12px}.options button{text-align:left}.opt-correct{border-color:var(--green);background:#e6f0ea}.opt-wrong{border-color:var(--red);background:#f7e8e8}ul{margin:6px 0;padding-left:18px}
 </style></head><body>
 <header><h1>Recall Deck</h1><div class="sub">Study &amp; Recall · Offline</div></header>
 <main>
@@ -44,7 +44,7 @@ textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);
 
 <section class="card" id="studyCard">
 <div class="meta" id="cardMeta">No cards due. Import a pack below.</div>
-<div id="front"></div><div id="options" class="options"></div><div id="back" class="hidden"></div>
+<div id="front"></div><p><button class="primary hidden" id="revealOptionsBtn" onclick="revealOptions()">I recalled it — reveal options</button></p><div id="options" class="options hidden"></div><div id="back" class="hidden"></div>
 <p><button class="primary" id="showBtn" onclick="showAnswer()">Show Answer</button></p>
 <div class="grades hidden" id="gradeRow">
 <button class="again" onclick="grade('again')">Again<br><small>10 min</small></button>
@@ -162,10 +162,14 @@ function render(){
   document.getElementById('packInfo').textContent=state.packs.length?('Packs: '+state.packs.map(p=>p.title).join(' · ')):'';
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function correctOption(card,opts){
+  return opts.find(o=>card.back===o||card.back.startsWith(o))||null;
+}
 function cardOptions(card){
+  if(card.cardId==='scenario')return null;
   if(card.options&&card.options.length>=2){
     const opts=card.options.slice(0,4);
-    if(!opts.includes(card.back))opts[opts.length-1]=card.back;
+    if(!correctOption(card,opts))opts[opts.length-1]=card.back;
     return shuffle(opts);
   }
   const pool=state.cards.filter(c=>c.packId===card.packId&&c.id!==card.id&&c.back!==card.back)
@@ -177,22 +181,31 @@ function cardOptions(card){
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 function chooseOption(btn,choice){
   if(!current||lastChoice)return;
-  const correct=choice===current.back;
+  const opts=[...document.getElementById('options').children].map(b=>b.textContent);
+  const answer=correctOption(current,opts)||current.back;
+  const correct=choice===answer;
   lastChoice={choice,correct};
   [...document.getElementById('options').children].forEach(b=>{
     b.disabled=true;
-    if(b.textContent===current.back)b.classList.add('opt-correct');
+    if(b.textContent===answer)b.classList.add('opt-correct');
     else if(b===btn)b.classList.add('opt-wrong');
   });
   showAnswer();
 }
 function renderOptions(){
   const box=document.getElementById('options');box.innerHTML='';lastChoice=null;
+  box.classList.add('hidden');
+  const reveal=document.getElementById('revealOptionsBtn');reveal.classList.add('hidden');
   if(!current)return;
   const opts=cardOptions(current);
   if(!opts)return;
   opts.forEach(o=>{const b=document.createElement('button');b.textContent=o;
     b.onclick=()=>chooseOption(b,o);box.appendChild(b);});
+  reveal.classList.remove('hidden');
+}
+function revealOptions(){
+  document.getElementById('options').classList.remove('hidden');
+  document.getElementById('revealOptionsBtn').classList.add('hidden');
 }
 function showAnswer(){document.getElementById('back').classList.remove('hidden');document.getElementById('showBtn').classList.add('hidden');document.getElementById('gradeRow').classList.remove('hidden');}
 function grade(g){
@@ -284,7 +297,7 @@ function copyReview(){
     const pk=card?packOf(card):null;
     lines.push('- ['+(pk?pk.title:'?')+' '+(card?card.cardId:'?')+'] '+
       (r.correct===null||r.correct===undefined?'self-graded':r.correct?'correct':'WRONG')+
-      ' · grade '+r.grade+' · chose: '+(r.choice||'(show-answer)')+
+      ' · grade '+r.grade+(r.correct===false&&r.grade!=='again'?' · ⚠️ MISMATCH: wrong pick self-graded '+r.grade:'')+' · chose: '+(r.choice||'(show-answer)')+
       ' · Q: '+(card?card.front:'(card removed)')+' · '+String(r.at).slice(0,16).replace('T',' '));
   });
   const scored=rows.filter(r=>r.correct!==null&&r.correct!==undefined);
