@@ -37,6 +37,11 @@ textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);
 <div class="stat"><b id="weakCount">0</b><span>Weak</span></div>
 </div></section>
 
+<section class="card"><div class="meta" id="todayLine"></div>
+<div class="row"><button onclick="startMVD()">MVD: 5 Weakest Due</button>
+<button onclick="continueSession()">Continue Session</button></div>
+<div class="meta" id="sessionLine"></div></section>
+
 <section class="card" id="studyCard">
 <div class="meta" id="cardMeta">No cards due. Import a pack below.</div>
 <div id="front"></div><div id="back" class="hidden"></div>
@@ -46,6 +51,8 @@ textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);
 <button onclick="grade('good')">Good</button>
 <button class="easy" onclick="grade('easy')">Easy</button>
 </div></section>
+
+<section class="card"><h3>Curriculum</h3><div id="curriculum"></div><div id="lesson"></div></section>
 
 <section class="card"><h3>Import Pack</h3>
 <div class="row"><button onclick="document.getElementById('packFile').click()">Import JSON File</button></div>
@@ -70,13 +77,69 @@ textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);
 const KEY='recall_deck_v1_state';
 let state={packs:[],cards:[],reviews:[]};
 try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.cards))state=s;}catch(e){}
-let current=null;
+let current=null,sessionGraded=0,mvdMode=false,sessionOverride=false,openPackId=null;
+state.settings=Object.assign({sessionCap:12,schedule:{1:['Economics'],2:['Spanish','Yorùbá'],3:['Economics'],4:['Spanish','Yorùbá'],5:[],6:[],0:[]}},state.settings||{});
 function persist(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){alert('Storage full or unavailable — export a Backup JSON now.');}}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8);}
 function dueCards(){const now=Date.now();return state.cards.filter(c=>c.due<=now).sort((a,b)=>a.due-b.due);}
 function weakCards(){return state.cards.filter(c=>c.lapses>=2||c.lastGrade==='again');}
+function packOf(c){return state.packs.find(p=>p.id===c.packId);}
+function todaySubjects(){return state.settings.schedule[new Date().getDay()]||[];}
+function isWeakRepeatDay(){const d=new Date().getDay();return d===5||d===6||d===0;}
+function queue(){
+  let due=dueCards();
+  if(mvdMode)return weakCards().filter(c=>c.due<=Date.now())
+    .sort((a,b)=>(b.lapses-a.lapses)||(a.due-b.due)).slice(0,5);
+  if(isWeakRepeatDay()){const weakIds=new Set(weakCards().map(c=>c.id));
+    const repeatPacks=new Set(state.packs.filter(pk=>(pk.weak_spots||[]).some(w=>w&&typeof w==='object'&&(w.repeat_due||w.due||w.repeatDate)&&String(w.repeat_due||w.due||w.repeatDate)<=new Date().toISOString().slice(0,10))).map(pk=>pk.id));
+    const filtered=due.filter(c=>weakIds.has(c.id)||repeatPacks.has(c.packId));
+    if(filtered.length)due=filtered;}
+  const subjects=todaySubjects();
+  if(subjects.length)due.sort((a,b)=>{
+    const sa=subjects.some(s=>((packOf(a)||{}).subject||'').toLowerCase().includes(s.toLowerCase()))?0:1;
+    const sb=subjects.some(s=>((packOf(b)||{}).subject||'').toLowerCase().includes(s.toLowerCase()))?0:1;
+    return sa-sb||a.due-b.due;});
+  return due;
+}
+function packStatus(pk){const cards=state.cards.filter(c=>c.packId===pk.id);
+  if(!cards.length)return'not imported';
+  return cards.every(c=>c.interval>=7&&c.lastGrade!=='again')?'deck-mastered':'in progress';}
+function packAttempted(pk){return state.cards.some(c=>c.packId===pk.id&&c.reps>0)||
+  !!(pk.attempt&&pk.attempt.grades&&Object.keys(pk.attempt.grades).length);}
+function renderCurriculum(){
+  const bySubject={};
+  state.packs.forEach(pk=>{const s=pk.subject||'Other';(bySubject[s]=bySubject[s]||[]).push(pk);});
+  let html='';
+  Object.keys(bySubject).sort().forEach(subject=>{
+    const packs=bySubject[subject].slice().sort((a,b)=>(a.sequence_index??999)-(b.sequence_index??999));
+    html+='<div class="meta"><b>'+escapeHtml(subject)+'</b></div>';
+    let seenCurrent=false;
+    packs.forEach(pk=>{const status=packStatus(pk);
+      let label=status;
+      if(status!=='deck-mastered'){label=seenCurrent?'Preview (override to study)':'current · '+status;seenCurrent=true;}
+      html+='<div class="row"><button onclick="toggleLesson(\''+pk.id+'\')">'+escapeHtml(pk.title)+' — '+label+'</button></div>';});
+  });
+  document.getElementById('curriculum').innerHTML=html||'<div class="meta">No packs yet.</div>';
+  const pk=state.packs.find(x=>x.id===openPackId);
+  if(!pk){document.getElementById('lesson').innerHTML='';return;}
+  const attempted=packAttempted(pk);
+  let lh='<h4>'+escapeHtml(pk.title)+'</h4>';
+  if(pk.scenario&&pk.scenario.front)lh+='<p><b>Scenario:</b> '+escapeHtml(pk.scenario.front)+
+    (attempted&&pk.scenario.back?'<br>'+escapeHtml(pk.scenario.back):'<br><span class="meta">Answer hidden until attempted.</span>')+'</p>';
+  if(attempted){
+    if(pk.recap&&pk.recap.length)lh+='<p><b>Mastery Recap</b></p><ul>'+pk.recap.map(r=>'<li>'+escapeHtml(r)+'</li>').join('')+'</ul>';
+    if(pk.weak_spots&&pk.weak_spots.length)lh+='<p><b>Weak spots</b></p><ul>'+pk.weak_spots.map(w=>'<li>'+escapeHtml(typeof w==='string'?w:(w.topic||w.front||''))+((w&&(w.repeat_due||w.due||w.repeatDate))?' · repeat '+escapeHtml(String(w.repeat_due||w.due||w.repeatDate)):'')+'</li>').join('')+'</ul>';
+    if(pk.attempt&&pk.attempt.grades)lh+='<p class="meta">Attempt grades: '+escapeHtml(JSON.stringify(pk.attempt.grades))+'</p>';
+  }else lh+='<p class="meta">Recap and weak-spot notes hidden until you attempt this pack.</p>';
+  document.getElementById('lesson').innerHTML=lh;
+}
+function toggleLesson(id){openPackId=openPackId===id?null:id;renderCurriculum();}
+function startMVD(){mvdMode=true;sessionGraded=0;sessionOverride=false;render();}
+function continueSession(){sessionOverride=true;mvdMode=false;render();}
 function render(){
-  const due=dueCards();current=due[0]||null;
+  const due=queue();
+  const capReached=!sessionOverride&&sessionGraded>=state.settings.sessionCap;
+  current=capReached?null:(due[0]||null);
   document.getElementById('dueCount').textContent=due.length;
   document.getElementById('cardCount').textContent=state.cards.length;
   const weak=weakCards();document.getElementById('weakCount').textContent=weak.length;
@@ -87,6 +150,13 @@ function render(){
   const back=document.getElementById('back');back.textContent=current?current.back:'';back.classList.add('hidden');
   document.getElementById('showBtn').classList.toggle('hidden',!current);
   document.getElementById('gradeRow').classList.add('hidden');
+  const subjects=todaySubjects();
+  document.getElementById('todayLine').textContent=isWeakRepeatDay()&&!mvdMode?
+    'Today: weak repeats only (Fri–Sun)':('Today: '+(subjects.length?subjects.join(' + '):'weak repeats'));
+  document.getElementById('sessionLine').textContent=capReached?
+    'Session complete ('+state.settings.sessionCap+' cards). Tap Continue Session only if time allows — protect the 8:30 cutoff.':
+    ('Session: '+sessionGraded+' / '+state.settings.sessionCap+(mvdMode?' · MVD weakest-due mode':''));
+  renderCurriculum();
   document.getElementById('packInfo').textContent=state.packs.length?('Packs: '+state.packs.map(p=>p.title).join(' · ')):'';
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -97,7 +167,7 @@ function grade(g){
   else if(g==='good'){current.interval=current.interval?Math.round(current.interval*current.ease):1;current.due=now+current.interval*day;}
   else{current.interval=current.interval?Math.round(current.interval*current.ease*1.3):3;current.ease=Math.min(2.8,current.ease+0.05);current.due=now+current.interval*day;}
   current.reps++;current.lastGrade=g;
-  state.reviews.push({cardId:current.id,grade:g,at:new Date(now).toISOString()});
+  state.reviews.push({cardId:current.id,grade:g,at:new Date(now).toISOString()});sessionGraded++;
   persist();render();
 }
 function normalizePack(raw){
@@ -155,6 +225,11 @@ function copyStatus(){const weak=weakCards();
    'Reviews logged: '+state.reviews.length];
   if(weak.length)lines.push('Weak topics: '+weak.map(c=>c.front).join(' | '));
   state.packs.forEach(p=>(p.weak_spots||[]).forEach(w=>lines.push('Pack weak spot ['+p.title+']: '+(typeof w==='string'?w:(w.topic||w.front||'')))));
+  const mastered=state.packs.filter(pk=>packStatus(pk)==='deck-mastered').length;
+  lines.push('Deck-mastered packs: '+mastered+' / '+state.packs.length+' (not a Mastery Gate ruling)');
+  const repeats=[];
+  state.packs.forEach(pk=>(pk.weak_spots||[]).forEach(w=>{const d=w&&typeof w==='object'&&(w.repeat_due||w.due||w.repeatDate);if(d)repeats.push(String(d));}));
+  if(repeats.length)lines.push('Next weak repeat: '+repeats.sort()[0]);
   const text=lines.join('\n');
   if(navigator.clipboard)navigator.clipboard.writeText(text).then(()=>alert('Status copied — paste it to your agents.'));else alert(text);}
 function importRestore(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;
@@ -162,6 +237,18 @@ function importRestore(ev){const f=ev.target.files[0];ev.target.value='';if(!f)r
     const s=raw&&raw.state?raw.state:raw;
     if(!s||!Array.isArray(s.cards)||!Array.isArray(s.packs)){alert('Invalid backup — nothing changed.');return;}
     if(!confirm('Replace deck with backup? '+s.cards.length+' cards, '+s.packs.length+' packs.'))return;
-    state={packs:s.packs,cards:s.cards,reviews:Array.isArray(s.reviews)?s.reviews:[]};persist();render();alert('Restore complete.');});}
-render();
+    state={packs:s.packs,cards:s.cards,reviews:Array.isArray(s.reviews)?s.reviews:[],settings:s.settings||state.settings};persist();render();alert('Restore complete.');});}
+function checkHashImport(){
+  if(!location.hash.startsWith('#import='))return;
+  const payload=location.hash.slice('#import='.length);
+  history.replaceState(null,'',location.pathname+location.search);
+  let raw=null;
+  try{raw=JSON.parse(decodeURIComponent(payload));}catch(e){}
+  if(!raw){try{raw=JSON.parse(atob(payload.replace(/-/g,'+').replace(/_/g,'/')));}catch(e){}}
+  const norm=raw?normalizePack(raw):null;
+  if(!norm){alert('Import link invalid — nothing imported.');return;}
+  if(!confirm('Import pack from link? '+norm.pack.title+' ('+norm.cards.length+' cards). Existing progress is preserved by card ID; nothing is silently overwritten.'))return;
+  addPack(norm);
+}
+render();checkHashImport();
 </script></body></html>
