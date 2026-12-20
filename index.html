@@ -272,14 +272,25 @@ function copyStatus(){const weak=weakCards();
   const text=lines.join('\n');
   if(navigator.clipboard)navigator.clipboard.writeText(text).then(()=>alert('Status copied — paste it to your agents.'));else alert(text);}
 function copyReview(){
-  const lines=['Recall Deck Review for #3 — '+new Date().toISOString().slice(0,10)];
-  if(!sessionReview.length)lines.push('No cards graded this session yet.');
-  sessionReview.forEach(r=>lines.push('- ['+r.pack+' '+r.cardId+'] '+
-    (r.correct===null?'self-graded':r.correct?'correct':'WRONG')+
-    ' · grade '+r.grade+' · chose: '+r.choice+' · Q: '+r.front));
-  const scored=sessionReview.filter(r=>r.correct!==null);
+  // Export from persisted reviews (survives refresh/reopen), since last export.
+  const since=state.settings.lastReviewExportAt||null;
+  let rows=state.reviews.filter(r=>!since||r.at>since);
+  let scope=since?('since last export '+since.slice(0,16).replace('T',' ')):'all logged reviews';
+  if(!rows.length&&state.reviews.length){rows=state.reviews.slice(-12);scope='most recent reviews (nothing new since last export)';}
+  const lines=['Recall Deck Review for #3 — '+new Date().toISOString().slice(0,10)+' ('+scope+')'];
+  if(!rows.length)lines.push('No reviews logged yet.');
+  rows.forEach(r=>{
+    const card=state.cards.find(c=>c.id===r.cardId);
+    const pk=card?packOf(card):null;
+    lines.push('- ['+(pk?pk.title:'?')+' '+(card?card.cardId:'?')+'] '+
+      (r.correct===null||r.correct===undefined?'self-graded':r.correct?'correct':'WRONG')+
+      ' · grade '+r.grade+' · chose: '+(r.choice||'(show-answer)')+
+      ' · Q: '+(card?card.front:'(card removed)')+' · '+String(r.at).slice(0,16).replace('T',' '));
+  });
+  const scored=rows.filter(r=>r.correct!==null&&r.correct!==undefined);
   if(scored.length)lines.push('Score: '+scored.filter(r=>r.correct).length+'/'+scored.length+' correct');
   const text=lines.join('\n');
+  state.settings.lastReviewExportAt=new Date().toISOString();persist();
   if(navigator.clipboard)navigator.clipboard.writeText(text).then(()=>alert('Review copied — paste it to Employee #3.'));else alert(text);
 }
 function importRestore(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;
