@@ -59,6 +59,9 @@ textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);
 
 <section class="card"><h3>Backup</h3>
 <div class="row"><button onclick="exportJSON()">Backup JSON</button>
+<button onclick="shareJSON()">Share Backup</button>
+<button onclick="copyStatus()">Copy Status for Agents</button></div>
+<div class="row">
 <button onclick="document.getElementById('restoreFile').click()">Restore JSON</button></div>
 <input type="file" id="restoreFile" accept=".json,application/json" class="hidden" onchange="importRestore(event)"/>
 </section>
@@ -140,6 +143,20 @@ function copyWeak(){const lines=weakCards().map(c=>'- '+c.front);state.packs.for
 function download(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
 function exportJSON(){download('recall-deck-backup-'+new Date().toISOString().slice(0,10)+'.json',
   JSON.stringify({app:'recall-deck',schemaVersion:1,exportedAt:new Date().toISOString(),state},null,2));}
+async function shareJSON(){const name='recall-deck-backup-'+new Date().toISOString().slice(0,10)+'.json';
+  const text=JSON.stringify({app:'recall-deck',schemaVersion:1,exportedAt:new Date().toISOString(),state},null,2);
+  const file=new File([text],name,{type:'application/json'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Recall Deck Backup'});return;}catch(e){if(e.name==='AbortError')return;}}
+  download(name,text);alert('Share unavailable — backup downloaded instead.');}
+function copyStatus(){const weak=weakCards();
+  const lines=['Recall Deck Status — '+new Date().toISOString().slice(0,10),
+   'Packs: '+state.packs.length+(state.packs.length?' ('+state.packs.map(p=>p.title).join('; ')+')':''),
+   'Cards: '+state.cards.length+' · Due: '+dueCards().length+' · Weak: '+weak.length,
+   'Reviews logged: '+state.reviews.length];
+  if(weak.length)lines.push('Weak topics: '+weak.map(c=>c.front).join(' | '));
+  state.packs.forEach(p=>(p.weak_spots||[]).forEach(w=>lines.push('Pack weak spot ['+p.title+']: '+(typeof w==='string'?w:(w.topic||w.front||'')))));
+  const text=lines.join('\n');
+  if(navigator.clipboard)navigator.clipboard.writeText(text).then(()=>alert('Status copied — paste it to your agents.'));else alert(text);}
 function importRestore(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;
   f.text().then(t=>{let raw;try{raw=JSON.parse(t);}catch(e){alert('Invalid file — nothing changed.');return;}
     const s=raw&&raw.state?raw.state:raw;
