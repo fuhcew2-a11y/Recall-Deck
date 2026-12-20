@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="theme-color" content="#1b4332"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<title>Recall Deck — Study &amp; Recall</title>
+<style>
+:root{--bg:#f7f5f0;--surface:#fff;--ink:#1c1d1b;--muted:#5a5d58;--green:#1b4332;--gold:#b08968;--border:#e2ddd2;--red:#9b2226}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.45;padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--green);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 16px 14px;position:sticky;top:0}
+h1{font-family:Georgia,serif;font-size:1.25rem;margin:0}.sub{font-size:.7rem;color:#d8e5de;text-transform:uppercase;letter-spacing:.04em}
+main{max-width:560px;margin:0 auto;padding:14px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px;box-shadow:0 2px 10px rgba(28,29,27,.05)}
+.stats{display:flex;gap:8px}.stat{flex:1;text-align:center;background:#f0ede4;border-radius:10px;padding:8px}
+.stat b{display:block;font-size:1.2rem}.stat span{font-size:.68rem;color:var(--muted);text-transform:uppercase}
+#front{font-size:1.15rem;min-height:72px}#back{margin-top:12px;padding-top:12px;border-top:1px solid var(--border);white-space:pre-wrap}
+.meta{font-size:.75rem;color:var(--muted);margin-bottom:8px}
+button{font:inherit;font-weight:600;border-radius:10px;border:1px solid var(--border);background:var(--surface);padding:14px;cursor:pointer;min-height:52px}
+.primary{background:var(--green);color:#fff;border-color:var(--green);width:100%}
+.grades{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.grades button{padding:16px 4px}
+.again{color:var(--red)}.easy{background:var(--gold);color:#fff;border-color:var(--gold)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1;padding:10px;min-height:44px;font-size:.85rem}
+textarea{width:100%;min-height:90px;font:inherit;border:1px solid var(--border);border-radius:10px;padding:10px}
+.hidden{display:none}ul{margin:6px 0;padding-left:18px}
+</style></head><body>
+<header><h1>Recall Deck</h1><div class="sub">Study &amp; Recall · Offline</div></header>
+<main>
+<section class="card"><div class="stats">
+<div class="stat"><b id="dueCount">0</b><span>Due</span></div>
+<div class="stat"><b id="cardCount">0</b><span>Cards</span></div>
+<div class="stat"><b id="weakCount">0</b><span>Weak</span></div>
+</div></section>
+
+<section class="card" id="studyCard">
+<div class="meta" id="cardMeta">No cards due. Import a pack below.</div>
+<div id="front"></div><div id="back" class="hidden"></div>
+<p><button class="primary" id="showBtn" onclick="showAnswer()">Show Answer</button></p>
+<div class="grades hidden" id="gradeRow">
+<button class="again" onclick="grade('again')">Again<br><small>10 min</small></button>
+<button onclick="grade('good')">Good</button>
+<button class="easy" onclick="grade('easy')">Easy</button>
+</div></section>
+
+<section class="card"><h3>Import Pack</h3>
+<div class="row"><button onclick="document.getElementById('packFile').click()">Import JSON File</button></div>
+<input type="file" id="packFile" accept=".json,application/json" class="hidden" onchange="importPackFile(event)"/>
+<p><textarea id="pasteBox" placeholder="Paste pack JSON, or one card per line: front :: back"></textarea></p>
+<div class="row"><button onclick="importPaste()">Import Pasted</button></div>
+<div id="packInfo" class="meta"></div></section>
+
+<section class="card"><h3>Weak Spots</h3><ul id="weakList"></ul>
+<div class="row"><button onclick="copyWeak()">Copy Weak List for #3</button></div></section>
+
+<section class="card"><h3>Backup</h3>
+<div class="row"><button onclick="exportJSON()">Backup JSON</button>
+<button onclick="document.getElementById('restoreFile').click()">Restore JSON</button></div>
+<input type="file" id="restoreFile" accept=".json,application/json" class="hidden" onchange="importRestore(event)"/>
+</section>
+</main>
+<script>
+const KEY='recall_deck_v1_state';
+let state={packs:[],cards:[],reviews:[]};
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.cards))state=s;}catch(e){}
+let current=null;
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){alert('Storage full or unavailable — export a Backup JSON now.');}}
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8);}
+function dueCards(){const now=Date.now();return state.cards.filter(c=>c.due<=now).sort((a,b)=>a.due-b.due);}
+function weakCards(){return state.cards.filter(c=>c.lapses>=2||c.lastGrade==='again');}
+function render(){
+  const due=dueCards();current=due[0]||null;
+  document.getElementById('dueCount').textContent=due.length;
+  document.getElementById('cardCount').textContent=state.cards.length;
+  const weak=weakCards();document.getElementById('weakCount').textContent=weak.length;
+  document.getElementById('weakList').innerHTML=weak.length?weak.map(c=>'<li>'+escapeHtml(c.front)+'</li>').join(''):'<li>None yet.</li>';
+  const pack=current?state.packs.find(p=>p.id===current.packId):null;
+  document.getElementById('cardMeta').textContent=current?((pack?pack.title+' · ':'')+(current.tags||[]).join(', ')):'No cards due. Import a pack below.';
+  document.getElementById('front').textContent=current?current.front:'';
+  const back=document.getElementById('back');back.textContent=current?current.back:'';back.classList.add('hidden');
+  document.getElementById('showBtn').classList.toggle('hidden',!current);
+  document.getElementById('gradeRow').classList.add('hidden');
+  document.getElementById('packInfo').textContent=state.packs.length?('Packs: '+state.packs.map(p=>p.title).join(' · ')):'';
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function showAnswer(){document.getElementById('back').classList.remove('hidden');document.getElementById('showBtn').classList.add('hidden');document.getElementById('gradeRow').classList.remove('hidden');}
+function grade(g){
+  if(!current)return;const now=Date.now(),day=86400000;
+  if(g==='again'){current.lapses++;current.interval=0;current.due=now+10*60000;}
+  else if(g==='good'){current.interval=current.interval?Math.round(current.interval*current.ease):1;current.due=now+current.interval*day;}
+  else{current.interval=current.interval?Math.round(current.interval*current.ease*1.3):3;current.ease=Math.min(2.8,current.ease+0.05);current.due=now+current.interval*day;}
+  current.reps++;current.lastGrade=g;
+  state.reviews.push({cardId:current.id,grade:g,at:new Date(now).toISOString()});
+  persist();render();
+}
+function normalizePack(raw){
+  if(Array.isArray(raw))raw={cards:raw};
+  if(!raw||!Array.isArray(raw.cards))return null;
+  let cards=raw.cards.filter(c=>c&&typeof c.front==='string'&&typeof c.back==='string')
+    .map((c,i)=>({cardId:c.id||('q'+(i+1)),front:c.front,back:c.back,tags:Array.isArray(c.tags)?c.tags:[]}));
+  const scenario=(raw.scenario&&typeof raw.scenario==='object')?raw.scenario:
+    (typeof raw.scenario==='string'?{front:raw.scenario,back:'',domain:''}:null);
+  if(scenario&&scenario.front&&scenario.back&&!cards.some(c=>c.cardId==='scenario'))
+    cards.push({cardId:'scenario',front:scenario.front,back:scenario.back,tags:['scenario',scenario.domain].filter(Boolean)});
+  if(!cards.length)return null;
+  const pk=raw.pack||{};
+  return{pack:{id:pk.id||('pack-'+uid()),title:pk.title||raw.title||'Imported Pack',
+    subject:pk.subject||'',week:pk.week||'',source:pk.source||'',
+    date:pk.date||raw.date||'',sequence_index:(pk.sequence_index??raw.sequence_index??null),
+    schema_version:raw.schema_version??1,scenario,recap:Array.isArray(raw.recap)?raw.recap:[],
+    weak_spots:Array.isArray(raw.weak_spots)?raw.weak_spots:[],
+    attempt:(raw.attempt&&typeof raw.attempt==='object')?raw.attempt:null},cards};
+}
+function addPack(norm){
+  const byId={},byFront={};
+  state.cards.filter(c=>c.packId===norm.pack.id).forEach(c=>{if(c.cardId)byId[c.cardId]=c;byFront[c.front]=c;});
+  state.cards=state.cards.filter(c=>c.packId!==norm.pack.id);
+  state.packs=state.packs.filter(p=>p.id!==norm.pack.id);state.packs.push(norm.pack);
+  norm.cards.forEach(c=>{const prev=byId[c.cardId]||byFront[c.front];
+    state.cards.push(prev?Object.assign(prev,{cardId:c.cardId,front:c.front,back:c.back,tags:c.tags}):
+      {id:uid(),cardId:c.cardId,packId:norm.pack.id,front:c.front,back:c.back,tags:c.tags,due:Date.now(),interval:0,ease:2.5,reps:0,lapses:0,lastGrade:null});});
+  persist();render();alert('Imported '+norm.cards.length+' cards: '+norm.pack.title);
+}
+function importPackFile(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  f.text().then(t=>{let raw;try{raw=JSON.parse(t);}catch(e){alert('Invalid JSON — nothing imported.');return;}
+    const norm=normalizePack(raw);if(!norm){alert('No valid cards found — nothing imported.');return;}addPack(norm);});}
+function importPaste(){
+  const t=document.getElementById('pasteBox').value.trim();if(!t)return;
+  try{const norm=normalizePack(JSON.parse(t));if(norm){addPack(norm);return;}}catch(e){}
+  const cards=t.split(/\n+/).map(line=>{const m=line.split(/\s*(?:::|\|)\s*/);return m.length>=2?{front:m[0],back:m.slice(1).join(' | ')}:null;}).filter(Boolean);
+  if(!cards.length){alert('Nothing importable — use pack JSON or "front :: back" lines.');return;}
+  addPack(normalizePack({pack:{title:'Pasted Cards'},cards}));
+}
+function copyWeak(){const lines=weakCards().map(c=>'- '+c.front);state.packs.forEach(p=>(p.weak_spots||[]).forEach(w=>lines.push('- ['+p.title+'] '+(typeof w==='string'?w:(w.topic||w.front||JSON.stringify(w))))));const t=lines.join('\n')||'No weak spots.';
+  if(navigator.clipboard)navigator.clipboard.writeText(t).then(()=>alert('Weak list copied.'));else alert(t);}
+function download(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+function exportJSON(){download('recall-deck-backup-'+new Date().toISOString().slice(0,10)+'.json',
+  JSON.stringify({app:'recall-deck',schemaVersion:1,exportedAt:new Date().toISOString(),state},null,2));}
+function importRestore(ev){const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  f.text().then(t=>{let raw;try{raw=JSON.parse(t);}catch(e){alert('Invalid file — nothing changed.');return;}
+    const s=raw&&raw.state?raw.state:raw;
+    if(!s||!Array.isArray(s.cards)||!Array.isArray(s.packs)){alert('Invalid backup — nothing changed.');return;}
+    if(!confirm('Replace deck with backup? '+s.cards.length+' cards, '+s.packs.length+' packs.'))return;
+    state={packs:s.packs,cards:s.cards,reviews:Array.isArray(s.reviews)?s.reviews:[]};persist();render();alert('Restore complete.');});}
+render();
+</script></body></html>
